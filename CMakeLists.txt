@@ -21,6 +21,22 @@ endif()
 add_subdirectory(extern/glfw)
 
 # ---------------------------------------------------------------
+# Assimp est fourni dans extern/assimp (lecture des modeles 3D).
+# On ne garde que les formats utiles : cela raccourcit la compilation.
+# ---------------------------------------------------------------
+set(BUILD_SHARED_LIBS                      OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_TESTS                     OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ASSIMP_TOOLS              OFF CACHE BOOL "" FORCE)
+set(ASSIMP_INSTALL                         OFF CACHE BOOL "" FORCE)
+set(ASSIMP_NO_EXPORT                       ON  CACHE BOOL "" FORCE)
+set(ASSIMP_WARNINGS_AS_ERRORS              OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ALL_IMPORTERS_BY_DEFAULT  OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_OBJ_IMPORTER              ON  CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_FBX_IMPORTER              ON  CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_GLTF_IMPORTER             ON  CACHE BOOL "" FORCE)
+add_subdirectory(extern/assimp)
+
+# ---------------------------------------------------------------
 # Le programme
 # ---------------------------------------------------------------
 add_executable(app
@@ -34,7 +50,7 @@ target_include_directories(app PRIVATE
     src)
 
 find_package(OpenGL REQUIRED)
-target_link_libraries(app PRIVATE glfw OpenGL::GL)
+target_link_libraries(app PRIVATE glfw assimp OpenGL::GL)
 
 # ---------------------------------------------------------------
 # Les shaders et les ressources sont recopies a cote de l'executable
