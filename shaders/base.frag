@@ -12,6 +12,9 @@ uniform bool uEmissive;
 uniform bool uUseTexture;
 uniform sampler2D uTexture;
 
+// direction of the only face that receives the texture (inner face)
+uniform vec3 uTexFace;
+
 // camera
 uniform vec3 viewPos;
 
@@ -38,12 +41,12 @@ void main()
         return;
     }
 
-    // surface color: texture or plain color
-    vec3 albedo = uColor;
-    if (uUseTexture)
-        albedo = texture(uTexture, TexCoord).rgb;
-
     vec3 norm = normalize(Normal);
+
+    // surface color: texture only on the inner face, plain color elsewhere
+    vec3 albedo = uColor;
+    if (uUseTexture && dot(norm, uTexFace) > 0.9)
+        albedo = texture(uTexture, TexCoord).rgb;
 
     // ---- base lighting (slightly dark) ----
     vec3 baseDir = normalize(vec3(-0.5, 1.0, 0.7));

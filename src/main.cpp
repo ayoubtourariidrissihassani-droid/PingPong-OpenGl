@@ -1,4 +1,3 @@
-
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -147,6 +146,9 @@ int sphereCount = 0;
 
 // Textures
 unsigned int texFloor = 0;
+unsigned int texWallBack = 0;
+unsigned int texWallLeft = 0;
+unsigned int texWallRight = 0;
 
 // Models
 Model tableModel;
@@ -1160,8 +1162,11 @@ int main()
 
     unsigned int sphere = makeSphere();
 
-    // Load floor texture.
+    // Load room textures.
     texFloor = loadTexture("assets/floor.png");
+    texWallBack = loadTexture("assets/wall_back.png");
+    texWallLeft = loadTexture("assets/wall_left.png");
+    texWallRight = loadTexture("assets/wall_right.png");
 
     // --------------------------------------------------------
     // LOAD MODELS
@@ -1338,7 +1343,8 @@ int main()
         // ROOM
         // ----------------------------------------------------
 
-        // Floor.
+        // Floor: texture only on the top face (normal +Y).
+        setVec3(shader, "uTexFace", glm::vec3(0, 1, 0));
         draw(
             shader, cube, 36,
             glm::vec3(0, -0.12f, 0),
@@ -1348,29 +1354,41 @@ int main()
             texFloor
         );
 
-        // Back wall.
+        // Back wall: inner face looks toward +Z.
+        setVec3(shader, "uTexFace", glm::vec3(0, 0, 1));
         draw(
             shader, cube, 36,
             glm::vec3(0, 2, -4),
             glm::vec3(8, 4, 0.15f),
-            COL_GRAY_WALL
+            COL_GRAY_WALL,
+            false,
+            texWallBack
         );
 
-        // Left wall.
+        // Left wall: inner face looks toward +X.
+        setVec3(shader, "uTexFace", glm::vec3(1, 0, 0));
         draw(
             shader, cube, 36,
             glm::vec3(-4, 2, 0),
             glm::vec3(0.15f, 4, 8),
-            COL_GRAY_WALL
+            COL_GRAY_WALL,
+            false,
+            texWallLeft
         );
 
-        // Right wall.
+        // Right wall: inner face looks toward -X.
+        setVec3(shader, "uTexFace", glm::vec3(-1, 0, 0));
         draw(
             shader, cube, 36,
             glm::vec3(4, 2, 0),
             glm::vec3(0.15f, 4, 8),
-            COL_GRAY_WALL
+            COL_GRAY_WALL,
+            false,
+            texWallRight
         );
+
+        // No textured face for the rest of the scene.
+        setVec3(shader, "uTexFace", glm::vec3(0, 0, 0));
 
         // ----------------------------------------------------
         // LAMP
