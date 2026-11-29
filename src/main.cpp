@@ -2,6 +2,7 @@
 #include <fstream>
 #include <sstream>
 #include <vector>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -18,6 +19,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 #include "AssimpLoader.h"
+#include "TransformNode.h"
 
 using namespace std;
 
@@ -51,19 +53,154 @@ const float PLAYER_SPEED = 2.4f;
 const float HIT_MARGIN = 0.04f;
 
 // ------------------------------------------------------------
-// LIGHTING
+// CAMERA SETTINGS (keyboard: arrows = orbit, Q/E = zoom)
 // ------------------------------------------------------------
 
-const glm::vec3 LIGHT_POS(0.0f, 2.6f, 0.0f);
-const glm::vec3 LIGHT_DIR(0.0f, -1.0f, 0.0f);
-const glm::vec3 LIGHT_COLOR(1.0f, 0.92f, 0.70f);
+const float CAMERA_TURN_SPEED = 90.0f;    // degrees per second
+const float CAMERA_ZOOM_SPEED = 4.0f;     // units per second
+const float CAMERA_MIN_DISTANCE = 3.0f;
+const float CAMERA_MAX_DISTANCE = 15.0f;
+const float CAMERA_MIN_PITCH = -10.0f;
+const float CAMERA_MAX_PITCH = 75.0f;
 
-const float LIGHT_INNER_ANGLE = 35.0f;
-const float LIGHT_OUTER_ANGLE = 50.0f;
+// ------------------------------------------------------------
+// LIGHT 1: SPOT (hanging lamp)
+// Its position and direction come from the lamp scene graph.
+// ------------------------------------------------------------
+
+const glm::vec3 LIGHT_COLOR(1.0f, 0.92f, 0.70f);
+const float LIGHT_INTENSITY = 1.7f;       // 1.0 = soft, 2.6 = strong
+
+const float LIGHT_INNER_ANGLE = 38.0f;
+const float LIGHT_OUTER_ANGLE = 54.0f;
 
 const float LIGHT_CONSTANT = 1.0f;
-const float LIGHT_LINEAR = 0.07f;
-const float LIGHT_QUADRATIC = 0.017f;
+const float LIGHT_LINEAR = 0.055f;
+const float LIGHT_QUADRATIC = 0.014f;
+
+// ------------------------------------------------------------
+// LAMP SCENE GRAPH (3 levels)
+//
+//   Level 1  lampMount : pivot at the top, holds the cable
+//     Level 2  lampHead : shade + body, at the end of the cable
+//       Level 3  lampBulb : bulb hanging on a short cord
+// ------------------------------------------------------------
+
+const float LAMP_PIVOT_Y = 4.0f;          // top of the cable
+const float LAMP_CABLE_LENGTH = 1.1f;     // pivot -> head
+const float BULB_JOINT_DROP = 0.25f;      // head origin -> cord attachment
+const float BULB_CORD_LENGTH = 0.20f;     // cord length (bulb hangs at its end)
+
+const float SWING1_AMPLITUDE = 6.0f;      // degrees
+const float SWING1_SPEED = 1.4f;          // radians per second
+const float SWING2_AMPLITUDE = 4.0f;
+const float SWING2_SPEED = 2.1f;
+const float SWING3_AMPLITUDE = 12.0f;
+const float SWING3_SPEED = 3.2f;
+
+// ------------------------------------------------------------
+// LIGHT 2: VIOLET NEON STRIP (along the wooden rail of the walls)
+// ------------------------------------------------------------
+
+// Height of the strip. If the line is not on the wooden rail of your
+// wall textures, change this value (try 1.7 to 2.1).
+const float NEON_Y = 1.9f;
+
+// The tubes run along z = -E (back wall), x = -E (left wall), x = +E (right wall).
+const float NEON_EXTENT = 3.9f;
+const float NEON_THICKNESS = 0.04f;
+
+const glm::vec3 NEON_LIGHT_COLOR(0.70f, 0.25f, 1.00f);   // violet light
+const float NEON_INTENSITY = 1.4f;
+const glm::vec3 NEON_TUBE_COLOR(0.85f, 0.45f, 1.00f);    // visible tube
+const glm::vec3 NEON_ATTENUATION(1.0f, 1.5f, 3.0f);      // constant, linear, quadratic
+
+// ------------------------------------------------------------
+// LIGHT 3: CYAN NEON FRAME + RUNNING SEGMENT
+// A hollow rectangle at table height, close to the table.
+// A bright segment of the same shape runs around it, and the
+// cyan light follows the center of that segment.
+// ------------------------------------------------------------
+
+const float FRAME_GAP = 0.10f;                              // space between table and frame
+const float FRAME_HALF_X = TABLE_HALF_LENGTH + FRAME_GAP;   // half length of the rectangle
+const float FRAME_HALF_Z = TABLE_HALF_WIDTH + FRAME_GAP;    // half width of the rectangle
+const float FRAME_Y = 0.82f;                                // table top is at 0.84
+const float FRAME_THICKNESS = 0.03f;
+
+const float RUNNER_LENGTH = 0.80f;        // length of the bright segment
+const int   RUNNER_PIECES = 14;           // small pieces that follow the path (corners)
+const float RUNNER_SPEED = 1.5f;          // units per second along the rectangle
+const float RUNNER_LIGHT_HEIGHT = 0.12f;  // the light is a bit above the segment
+
+const glm::vec3 FRAME_COLOR(0.10f, 0.60f, 0.75f);        // dim cyan tube
+const glm::vec3 RUNNER_COLOR(0.75f, 1.00f, 1.00f);       // bright segment
+const glm::vec3 MOVE_LIGHT_COLOR(0.20f, 0.85f, 1.00f);
+const float MOVE_INTENSITY = 1.5f;                       // moving cyan light strength
+const glm::vec3 MOVE_ATTENUATION(1.0f, 0.22f, 0.26f);    // constant, linear, quadratic
+
+// ------------------------------------------------------------
+// FOG (advanced technique A2)
+// ------------------------------------------------------------
+
+const glm::vec3 FOG_COLOR(0.08f, 0.06f, 0.12f);   // also the background color
+const float FOG_DEFAULT_DENSITY = 0.05f;
+const float FOG_MAX_DENSITY = 0.30f;
+const float FOG_CHANGE_SPEED = 0.06f;             // density change per second (R / T)
+
+// ------------------------------------------------------------
+// TRANSPARENT GLASS PANELS (advanced technique A3)
+//
+// Three glass screens standing on the floor around the cyan frame,
+// like the glass of a small arena around the table:
+//   - one behind the player's end of the table (violet, like the wall neon)
+//   - one behind the computer's end of the table (cyan, like the frame)
+//   - one along the back long side (amber, like the lamp)
+// The front side stays open. Their positions follow the cyan frame.
+// ------------------------------------------------------------
+
+const float GLASS_OFFSET = 0.20f;       // distance between the cyan frame and the glass
+const float GLASS_HEIGHT = 1.30f;       // the glass stands on the floor
+const float GLASS_THICKNESS = 0.03f;
+const float GLASS_ALPHA = 0.28f;        // 0 = invisible, 1 = opaque
+
+struct GlassPanel
+{
+    glm::vec3 position;
+    glm::vec3 scale;
+    glm::vec3 color;
+    float alpha;
+};
+
+const float GLASS_X = FRAME_HALF_X + GLASS_OFFSET;
+const float GLASS_Z = FRAME_HALF_Z + GLASS_OFFSET;
+
+const GlassPanel GLASS_PANELS[3] =
+{
+    // player's end (violet)
+    {
+        glm::vec3(-GLASS_X, GLASS_HEIGHT / 2.0f, 0.0f),
+        glm::vec3(GLASS_THICKNESS, GLASS_HEIGHT, GLASS_Z * 2.0f),
+        glm::vec3(0.75f, 0.35f, 1.00f),
+        GLASS_ALPHA
+    },
+
+    // computer's end (cyan)
+    {
+        glm::vec3(GLASS_X, GLASS_HEIGHT / 2.0f, 0.0f),
+        glm::vec3(GLASS_THICKNESS, GLASS_HEIGHT, GLASS_Z * 2.0f),
+        glm::vec3(0.30f, 0.90f, 1.00f),
+        GLASS_ALPHA
+    },
+
+    // back long side (amber)
+    {
+        glm::vec3(0.0f, GLASS_HEIGHT / 2.0f, -GLASS_Z),
+        glm::vec3(GLASS_X * 2.0f, GLASS_HEIGHT, GLASS_THICKNESS),
+        glm::vec3(1.00f, 0.70f, 0.30f),
+        GLASS_ALPHA
+    }
+};
 
 // ------------------------------------------------------------
 // COLORS
@@ -144,8 +281,35 @@ int bestRally = 0;
 
 int sphereCount = 0;
 
+// Lamp (scene graph) and its switches
+TransformNode lampMount;    // level 1
+TransformNode lampHead;     // level 2 (child of lampMount)
+TransformNode lampBulb;     // level 3 (child of lampHead)
+
+bool lampOn = true;
+bool lampSwing = true;
+float swingTime = 0.0f;     // only advances while the lamp swings
+
+// Fog, glass panels, specular map display
+bool fogOn = true;
+float fogDensity = FOG_DEFAULT_DENSITY;
+bool glassOn = true;
+int specMode = 0;           // 0 = normal, 1 = map ignored, 2 = map displayed
+
+// Alpha used by the next draw call (1 = opaque)
+float gAlpha = 1.0f;
+
+// Key edge detection (one action per key press)
+bool hKeyWasDown = false;
+bool lKeyWasDown = false;
+bool gKeyWasDown = false;
+bool fKeyWasDown = false;
+bool oKeyWasDown = false;
+bool vKeyWasDown = false;
+
 // Textures
 unsigned int texFloor = 0;
+unsigned int texFloorSpec = 0;   // specular map of the floor
 unsigned int texWallBack = 0;
 unsigned int texWallLeft = 0;
 unsigned int texWallRight = 0;
@@ -335,6 +499,14 @@ void setBool(unsigned int shader, const char* name, bool value)
     );
 }
 
+void setInt(unsigned int shader, const char* name, int value)
+{
+    glUniform1i(
+        glGetUniformLocation(shader, name),
+        value
+    );
+}
+
 // ------------------------------------------------------------
 // TEXTURES
 // ------------------------------------------------------------
@@ -357,6 +529,22 @@ unsigned int loadTexture(const char* path)
     {
         cout << "Texture not found: " << path << endl;
         return 0;
+    }
+
+    // Gray + alpha images (2 channels) are not handled by OpenGL
+    // the way we upload them: reload them as RGB.
+    if (channels == 2)
+    {
+        stbi_image_free(data);
+
+        data = stbi_load(path, &width, &height, &channels, 3);
+        channels = 3;
+
+        if (!data)
+        {
+            cout << "Texture not found: " << path << endl;
+            return 0;
+        }
     }
 
     GLenum format = GL_RGB;
@@ -387,6 +575,7 @@ unsigned int loadTexture(const char* path)
         data
     );
 
+    // Mipmap pyramid for every texture.
     glGenerateMipmap(GL_TEXTURE_2D);
 
     glTexParameteri(
@@ -416,9 +605,42 @@ unsigned int loadTexture(const char* path)
     stbi_image_free(data);
 
     cout << "Texture loaded: " << path
-        << " (" << width << "x" << height << ")" << endl;
+        << " (" << width << "x" << height
+        << ", " << channels << " channel(s))" << endl;
 
     return texture;
+}
+
+// Looks for a texture in several folders, like the models.
+// This finds the image even if the build folder has an old copy of assets/.
+unsigned int loadTextureFromPaths(const string& filename)
+{
+    vector<string> folders =
+    {
+        "assets/",
+        "../assets/",
+        "../../assets/",
+        "../../../assets/",
+        "../../../../assets/",
+        "Assets/"
+    };
+
+    for (const string& folder : folders)
+    {
+        string path = folder + filename;
+
+        if (!fileExists(path))
+            continue;
+
+        unsigned int texture = loadTexture(path.c_str());
+
+        if (texture != 0)
+            return texture;
+    }
+
+    cout << "ERROR: texture not found anywhere: " << filename << endl;
+
+    return 0;
 }
 
 // ------------------------------------------------------------
@@ -611,7 +833,8 @@ void drawMatrix(
     glm::mat4 model,
     glm::vec3 color,
     bool emissive = false,
-    unsigned int texture = 0
+    unsigned int texture = 0,
+    unsigned int specTexture = 0
 )
 {
     if (!USE_COLORS)
@@ -625,8 +848,10 @@ void drawMatrix(
     );
 
     setVec3(shader, "uColor", color);
+    setFloat(shader, "uAlpha", gAlpha);
     setBool(shader, "uEmissive", emissive);
 
+    // Diffuse map on texture unit 0.
     if (texture != 0)
     {
         glActiveTexture(GL_TEXTURE0);
@@ -644,6 +869,26 @@ void drawMatrix(
         setBool(shader, "uUseTexture", false);
     }
 
+    // Specular map on texture unit 1.
+    if (specTexture != 0)
+    {
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, specTexture);
+
+        glUniform1i(
+            glGetUniformLocation(shader, "uSpecTexture"),
+            1
+        );
+
+        setBool(shader, "uUseSpec", true);
+    }
+    else
+    {
+        setBool(shader, "uUseSpec", false);
+    }
+
+    glActiveTexture(GL_TEXTURE0);
+
     glBindVertexArray(VAO);
     glDrawArrays(GL_TRIANGLES, 0, count);
 }
@@ -656,7 +901,8 @@ void draw(
     glm::vec3 scale,
     glm::vec3 color,
     bool emissive = false,
-    unsigned int texture = 0
+    unsigned int texture = 0,
+    unsigned int specTexture = 0
 )
 {
     glm::mat4 model(1.0f);
@@ -671,7 +917,36 @@ void draw(
         model,
         color,
         emissive,
-        texture
+        texture,
+        specTexture
+    );
+}
+
+// Draws a shape placed relative to a parent matrix (used by the lamp):
+// the shape is translated and scaled in the parent's local space.
+void drawPart(
+    unsigned int shader,
+    unsigned int VAO,
+    int count,
+    const glm::mat4& parentMatrix,
+    glm::vec3 localPos,
+    glm::vec3 localScale,
+    glm::vec3 color,
+    bool emissive = false
+)
+{
+    glm::mat4 model = parentMatrix;
+
+    model = glm::translate(model, localPos);
+    model = glm::scale(model, localScale);
+
+    drawMatrix(
+        shader,
+        VAO,
+        count,
+        model,
+        color,
+        emissive
     );
 }
 
@@ -774,6 +1049,85 @@ void drawRacket(
 }
 
 // ------------------------------------------------------------
+// CYAN FRAME PATH
+// ------------------------------------------------------------
+
+struct PathPoint
+{
+    glm::vec3 position;
+    bool alongX;          // true if this side of the rectangle runs along x
+};
+
+// Point of the rectangle reached after travelling "distance" along its perimeter.
+PathPoint framePoint(float distance)
+{
+    float lengthX = FRAME_HALF_X * 2.0f;
+    float lengthZ = FRAME_HALF_Z * 2.0f;
+    float perimeter = 2.0f * (lengthX + lengthZ);
+
+    float s = fmod(distance, perimeter);
+
+    if (s < 0.0f)
+        s += perimeter;
+
+    PathPoint p;
+
+    // Side 1: back, going toward +x.
+    if (s < lengthX)
+    {
+        p.position = glm::vec3(-FRAME_HALF_X + s, FRAME_Y, -FRAME_HALF_Z);
+        p.alongX = true;
+        return p;
+    }
+
+    s -= lengthX;
+
+    // Side 2: right, going toward +z.
+    if (s < lengthZ)
+    {
+        p.position = glm::vec3(FRAME_HALF_X, FRAME_Y, -FRAME_HALF_Z + s);
+        p.alongX = false;
+        return p;
+    }
+
+    s -= lengthZ;
+
+    // Side 3: front, going toward -x.
+    if (s < lengthX)
+    {
+        p.position = glm::vec3(FRAME_HALF_X - s, FRAME_Y, FRAME_HALF_Z);
+        p.alongX = true;
+        return p;
+    }
+
+    s -= lengthX;
+
+    // Side 4: left, going toward -z.
+    p.position = glm::vec3(-FRAME_HALF_X, FRAME_Y, FRAME_HALF_Z - s);
+    p.alongX = false;
+    return p;
+}
+
+// The bright segment: small pieces placed one behind the other along the
+// rectangle, so the segment follows the corners.
+void drawRunner(unsigned int shader, unsigned int cube, float headDistance)
+{
+    float step = RUNNER_LENGTH / (float)RUNNER_PIECES;
+    float t = FRAME_THICKNESS * 1.6f;   // a bit thicker than the tube
+
+    for (int i = 0; i < RUNNER_PIECES; i++)
+    {
+        PathPoint p = framePoint(headDistance - i * step);
+
+        glm::vec3 scale = p.alongX
+            ? glm::vec3(step * 1.4f, t, t)
+            : glm::vec3(t, t, step * 1.4f);
+
+        draw(shader, cube, 36, p.position, scale, RUNNER_COLOR, true);
+    }
+}
+
+// ------------------------------------------------------------
 // GAME LOGIC
 // ------------------------------------------------------------
 
@@ -791,7 +1145,7 @@ void updateTitle(GLFWwindow* window)
         snprintf(
             title,
             sizeof(title),
-            "Ping Pong a la Royale | Echange: %d | Record: %d | ESPACE pour servir",
+            "Ping Pong a la Royale | Echange: %d | Record: %d | ESPACE pour servir | H = aide",
             rally,
             bestRally
         );
@@ -966,6 +1320,26 @@ void updateGame(float dt)
     }
 }
 
+// Animates the lamp scene graph. Each level has its own swing;
+// the matrices are composed by TransformNode::worldMatrix().
+void updateLamp(float dt)
+{
+    if (lampSwing)
+        swingTime += dt;
+
+    // Level 1: the whole lamp swings around its pivot (left / right).
+    lampMount.rotation.z =
+        SWING1_AMPLITUDE * sin(swingTime * SWING1_SPEED);
+
+    // Level 2: the head tilts a little around the end of the cable (front / back).
+    lampHead.rotation.x =
+        SWING2_AMPLITUDE * sin(swingTime * SWING2_SPEED + 1.0f);
+
+    // Level 3: the bulb swings on its cord.
+    lampBulb.rotation.z =
+        SWING3_AMPLITUDE * sin(swingTime * SWING3_SPEED + 2.0f);
+}
+
 // ------------------------------------------------------------
 // CAMERA
 // ------------------------------------------------------------
@@ -1023,8 +1397,8 @@ void mouse_callback(
 
     cameraPitch = glm::clamp(
         cameraPitch,
-        -10.0f,
-        75.0f
+        CAMERA_MIN_PITCH,
+        CAMERA_MAX_PITCH
     );
 }
 
@@ -1038,20 +1412,102 @@ void scroll_callback(
 
     cameraDistance = glm::clamp(
         cameraDistance,
-        3.0f,
-        15.0f
+        CAMERA_MIN_DISTANCE,
+        CAMERA_MAX_DISTANCE
     );
+}
+
+// ------------------------------------------------------------
+// TRANSPARENT PANELS
+// Drawn AFTER everything opaque, from the farthest to the nearest.
+// Blending mixes each panel with what is already on screen, so the
+// order matters. Depth writing is off so a panel does not hide the
+// panels behind it.
+// ------------------------------------------------------------
+
+void drawGlassPanels(unsigned int shader, unsigned int cube)
+{
+    glm::vec3 cam = getCameraPos();
+
+    // pointers to the panels, sorted from the farthest to the nearest
+    vector<const GlassPanel*> order;
+
+    for (int i = 0; i < 3; i++)
+        order.push_back(&GLASS_PANELS[i]);
+
+    sort(
+        order.begin(),
+        order.end(),
+        [&cam](const GlassPanel* a, const GlassPanel* b)
+        {
+            return glm::distance(cam, a->position) >
+                glm::distance(cam, b->position);
+        }
+    );
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+
+    for (const GlassPanel* panel : order)
+    {
+        gAlpha = panel->alpha;
+
+        draw(
+            shader, cube, 36,
+            panel->position,
+            panel->scale,
+            panel->color
+        );
+    }
+
+    gAlpha = 1.0f;
+
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
 }
 
 // ------------------------------------------------------------
 // INPUT
 // ------------------------------------------------------------
 
+// Prints the list of commands in the console (key H, also at startup).
+void printCommands()
+{
+    cout << "\n=========== COMMANDES ===========" << endl;
+    cout << "Espace          : servir la balle" << endl;
+    cout << "W / A / S / D   : deplacer la raquette du joueur" << endl;
+    cout << "Fleches         : tourner la camera autour de la table" << endl;
+    cout << "Souris          : tourner la camera" << endl;
+    cout << "Molette ou Q/E  : zoom avant / arriere" << endl;
+    cout << "L               : allumer / eteindre la lampe" << endl;
+    cout << "G               : arreter / relancer le balancement de la lampe" << endl;
+    cout << "F               : activer / couper le brouillard" << endl;
+    cout << "R / T           : moins / plus de brouillard" << endl;
+    cout << "O               : afficher / cacher les panneaux transparents" << endl;
+    cout << "V               : carte speculaire (normale / ignoree / affichee)" << endl;
+    cout << "H               : afficher cette liste" << endl;
+    cout << "Echap           : quitter" << endl;
+    cout << "=================================\n" << endl;
+}
+
+// True only on the frame where the key goes from released to pressed.
+bool keyJustPressed(GLFWwindow* window, int key, bool& wasDown)
+{
+    bool down = (glfwGetKey(window, key) == GLFW_PRESS);
+    bool pressed = down && !wasDown;
+
+    wasDown = down;
+
+    return pressed;
+}
+
 void processInput(GLFWwindow* window, float dt)
 {
     if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
         glfwSetWindowShouldClose(window, true);
 
+    // Serve with SPACE.
     if (
         glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS &&
         state == WAITING
@@ -1060,18 +1516,78 @@ void processInput(GLFWwindow* window, float dt)
         serveBall();
     }
 
+    // H: list of commands.
+    if (keyJustPressed(window, GLFW_KEY_H, hKeyWasDown))
+        printCommands();
+
+    // L: lamp on / off.
+    if (keyJustPressed(window, GLFW_KEY_L, lKeyWasDown))
+    {
+        lampOn = !lampOn;
+        cout << "Lampe : " << (lampOn ? "allumee" : "eteinte") << endl;
+    }
+
+    // G: stop / resume the lamp swing.
+    if (keyJustPressed(window, GLFW_KEY_G, gKeyWasDown))
+    {
+        lampSwing = !lampSwing;
+        cout << "Balancement de la lampe : "
+            << (lampSwing ? "actif" : "arrete") << endl;
+    }
+
+    // F: fog on / off.
+    if (keyJustPressed(window, GLFW_KEY_F, fKeyWasDown))
+    {
+        fogOn = !fogOn;
+        cout << "Brouillard : " << (fogOn ? "actif" : "coupe")
+            << " (densite " << fogDensity << ")" << endl;
+    }
+
+    // O: transparent panels on / off.
+    if (keyJustPressed(window, GLFW_KEY_O, oKeyWasDown))
+    {
+        glassOn = !glassOn;
+        cout << "Panneaux transparents : "
+            << (glassOn ? "affiches" : "caches") << endl;
+    }
+
+    // V: specular map display (0 normal, 1 ignored, 2 displayed).
+    if (keyJustPressed(window, GLFW_KEY_V, vKeyWasDown))
+    {
+        specMode = (specMode + 1) % 3;
+
+        if (specMode == 0)
+            cout << "Carte speculaire : normale" << endl;
+        else if (specMode == 1)
+            cout << "Carte speculaire : ignoree (reflet uniforme)" << endl;
+        else
+            cout << "Carte speculaire : affichee en noir et blanc" << endl;
+    }
+
+    // R / T: less / more fog (multiplied by the frame duration).
+    float fogStep = FOG_CHANGE_SPEED * dt;
+
+    if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS)
+        fogDensity -= fogStep;
+
+    if (glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS)
+        fogDensity += fogStep;
+
+    fogDensity = glm::clamp(fogDensity, 0.0f, FOG_MAX_DENSITY);
+
+    // ---- Player racket: W A S D ----
     float move = PLAYER_SPEED * dt;
 
-    if (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS)
+    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
         playerZ -= move;
 
-    if (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS)
+    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
         playerZ += move;
 
-    if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)
+    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
         playerX += move;
 
-    if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS)
+    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
         playerX -= move;
 
     playerZ = glm::clamp(
@@ -1084,6 +1600,42 @@ void processInput(GLFWwindow* window, float dt)
         playerX,
         -1.20f,
         -0.78f
+    );
+
+    // ---- Camera: arrow keys orbit around the table ----
+    float turn = CAMERA_TURN_SPEED * dt;
+
+    if (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS)
+        cameraYaw -= turn;
+
+    if (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS)
+        cameraYaw += turn;
+
+    if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)
+        cameraPitch += turn;
+
+    if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS)
+        cameraPitch -= turn;
+
+    cameraPitch = glm::clamp(
+        cameraPitch,
+        CAMERA_MIN_PITCH,
+        CAMERA_MAX_PITCH
+    );
+
+    // ---- Camera zoom: Q = closer, E = farther ----
+    float zoom = CAMERA_ZOOM_SPEED * dt;
+
+    if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS)
+        cameraDistance -= zoom;
+
+    if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS)
+        cameraDistance += zoom;
+
+    cameraDistance = glm::clamp(
+        cameraDistance,
+        CAMERA_MIN_DISTANCE,
+        CAMERA_MAX_DISTANCE
     );
 }
 
@@ -1152,6 +1704,23 @@ int main()
     cout << "PING PONG A LA ROYALE" << endl;
     cout << "====================================" << endl;
 
+    printCommands();
+
+    // --------------------------------------------------------
+    // LAMP SCENE GRAPH: mount -> head -> bulb
+    // --------------------------------------------------------
+
+    // Level 1: pivot at the top, child of the world.
+    lampMount.position = glm::vec3(0.0f, LAMP_PIVOT_Y, 0.0f);
+
+    // Level 2: at the end of the cable, child of lampMount.
+    lampHead.parent = &lampMount;
+    lampHead.position = glm::vec3(0.0f, -LAMP_CABLE_LENGTH, 0.0f);
+
+    // Level 3: cord attachment under the head, child of lampHead.
+    lampBulb.parent = &lampHead;
+    lampBulb.position = glm::vec3(0.0f, -BULB_JOINT_DROP, 0.0f);
+
     // Create shader and basic geometry.
     unsigned int shader = makeProgram();
 
@@ -1162,11 +1731,17 @@ int main()
 
     unsigned int sphere = makeSphere();
 
-    // Load room textures.
-    texFloor = loadTexture("assets/floor.png");
-    texWallBack = loadTexture("assets/wall_back.png");
-    texWallLeft = loadTexture("assets/wall_left.png");
-    texWallRight = loadTexture("assets/wall_right.png");
+    // Load room textures (searched in several folders).
+    cout << "\n========== TEXTURE LOADING ==========" << endl;
+
+    texFloor = loadTextureFromPaths("floor.png");
+    texFloorSpec = loadTextureFromPaths("floor_spec.png");
+    texWallBack = loadTextureFromPaths("wall_back.png");
+    texWallLeft = loadTextureFromPaths("wall_left.png");
+    texWallRight = loadTextureFromPaths("wall_right.png");
+
+    cout << "Specular map of the floor: "
+        << (texFloorSpec != 0 ? "LOADED" : "MISSING") << endl;
 
     // --------------------------------------------------------
     // LOAD MODELS
@@ -1264,6 +1839,7 @@ int main()
 
         processInput(window, dt);
         updateGame(dt);
+        updateLamp(dt);
 
         // Update window title when score/state changes.
         if (rally != lastRally || state != lastState)
@@ -1274,10 +1850,11 @@ int main()
             lastState = state;
         }
 
+        // The background has the color of the fog.
         glClearColor(
-            0.08f,
-            0.08f,
-            0.08f,
+            FOG_COLOR.r,
+            FOG_COLOR.g,
+            FOG_COLOR.b,
             1.0f
         );
 
@@ -1287,6 +1864,16 @@ int main()
         );
 
         glUseProgram(shader);
+
+        // Texture units: 0 = diffuse map, 1 = specular map.
+        setInt(shader, "uTexture", 0);
+        setInt(shader, "uSpecTexture", 1);
+        setInt(shader, "uSpecMode", specMode);
+
+        // Fog.
+        setBool(shader, "uFogEnabled", fogOn);
+        setFloat(shader, "uFogDensity", fogDensity);
+        setVec3(shader, "uFogColor", FOG_COLOR);
 
         // Camera.
         glm::mat4 view = getView();
@@ -1318,10 +1905,33 @@ int main()
             getCameraPos()
         );
 
-        // Spotlight.
-        setVec3(shader, "lightPos", LIGHT_POS);
-        setVec3(shader, "lightDir", LIGHT_DIR);
-        setVec3(shader, "lightColor", LIGHT_COLOR);
+        // ----------------------------------------------------
+        // LAMP MATRICES (world matrix of each level)
+        // ----------------------------------------------------
+
+        glm::mat4 mountWorld = lampMount.worldMatrix();   // level 1
+        glm::mat4 headWorld = lampHead.worldMatrix();     // level 1 x level 2
+        glm::mat4 bulbWorld = lampBulb.worldMatrix();     // level 1 x 2 x 3
+
+        // The light sits at the center of the bulb and points "down"
+        // in the bulb's frame, so it follows all three swings.
+        glm::vec3 lampLightPos = glm::vec3(
+            bulbWorld * glm::vec4(0.0f, -BULB_CORD_LENGTH, 0.0f, 1.0f)
+        );
+
+        glm::vec3 lampLightDir = glm::normalize(glm::vec3(
+            bulbWorld * glm::vec4(0.0f, -1.0f, 0.0f, 0.0f)
+        ));
+
+        // ----------------------------------------------------
+        // LIGHT 1: spot (lamp)
+        // ----------------------------------------------------
+
+        float lampPower = lampOn ? LIGHT_INTENSITY : 0.0f;
+
+        setVec3(shader, "lightPos", lampLightPos);
+        setVec3(shader, "lightDir", lampLightDir);
+        setVec3(shader, "lightColor", LIGHT_COLOR * lampPower);
 
         setFloat(
             shader,
@@ -1340,10 +1950,38 @@ int main()
         setFloat(shader, "lightQuadratic", LIGHT_QUADRATIC);
 
         // ----------------------------------------------------
+        // LIGHT 2: violet neon strip
+        // ----------------------------------------------------
+
+        setVec3(shader, "neonColor", NEON_LIGHT_COLOR * NEON_INTENSITY);
+        setVec3(shader, "neonAtt", NEON_ATTENUATION);
+        setFloat(shader, "neonY", NEON_Y);
+        setFloat(shader, "neonExtent", NEON_EXTENT);
+
+        // ----------------------------------------------------
+        // LIGHT 3: cyan segment running around the table
+        // (animated with the absolute time, not the frame rate)
+        // ----------------------------------------------------
+
+        float runnerHead = now * RUNNER_SPEED;
+
+        // The light is at the center of the bright segment.
+        glm::vec3 runnerCenter =
+            framePoint(runnerHead - RUNNER_LENGTH / 2.0f).position;
+
+        glm::vec3 runnerLightPos =
+            runnerCenter + glm::vec3(0.0f, RUNNER_LIGHT_HEIGHT, 0.0f);
+
+        setVec3(shader, "moveLightPos", runnerLightPos);
+        setVec3(shader, "moveLightColor", MOVE_LIGHT_COLOR * MOVE_INTENSITY);
+        setVec3(shader, "moveAtt", MOVE_ATTENUATION);
+
+        // ----------------------------------------------------
         // ROOM
         // ----------------------------------------------------
 
-        // Floor: texture only on the top face (normal +Y).
+        // Floor: texture only on the top face (normal +Y),
+        // with its specular map.
         setVec3(shader, "uTexFace", glm::vec3(0, 1, 0));
         draw(
             shader, cube, 36,
@@ -1351,7 +1989,8 @@ int main()
             glm::vec3(8, 0.2f, 8),
             COL_GRAY_FLOOR,
             false,
-            texFloor
+            texFloor,
+            texFloorSpec
         );
 
         // Back wall: inner face looks toward +Z.
@@ -1391,35 +2030,131 @@ int main()
         setVec3(shader, "uTexFace", glm::vec3(0, 0, 0));
 
         // ----------------------------------------------------
-        // LAMP
+        // VIOLET NEON TUBES (visible part of light 2)
         // ----------------------------------------------------
 
+        float neonLength = NEON_EXTENT * 2.0f;
+
+        // Back wall.
         draw(
             shader, cube, 36,
-            glm::vec3(0, 3.3f, 0),
-            glm::vec3(0.025f, 0.8f, 0.025f),
+            glm::vec3(0, NEON_Y, -NEON_EXTENT),
+            glm::vec3(neonLength, NEON_THICKNESS, NEON_THICKNESS),
+            NEON_TUBE_COLOR,
+            true
+        );
+
+        // Left wall.
+        draw(
+            shader, cube, 36,
+            glm::vec3(-NEON_EXTENT, NEON_Y, 0),
+            glm::vec3(NEON_THICKNESS, NEON_THICKNESS, neonLength),
+            NEON_TUBE_COLOR,
+            true
+        );
+
+        // Right wall.
+        draw(
+            shader, cube, 36,
+            glm::vec3(NEON_EXTENT, NEON_Y, 0),
+            glm::vec3(NEON_THICKNESS, NEON_THICKNESS, neonLength),
+            NEON_TUBE_COLOR,
+            true
+        );
+
+        // ----------------------------------------------------
+        // CYAN NEON FRAME (hollow rectangle at table height)
+        // ----------------------------------------------------
+
+        float frameLengthX = FRAME_HALF_X * 2.0f + FRAME_THICKNESS;
+        float frameLengthZ = FRAME_HALF_Z * 2.0f + FRAME_THICKNESS;
+
+        // Side along x, at z = -FRAME_HALF_Z.
+        draw(
+            shader, cube, 36,
+            glm::vec3(0, FRAME_Y, -FRAME_HALF_Z),
+            glm::vec3(frameLengthX, FRAME_THICKNESS, FRAME_THICKNESS),
+            FRAME_COLOR,
+            true
+        );
+
+        // Side along x, at z = +FRAME_HALF_Z.
+        draw(
+            shader, cube, 36,
+            glm::vec3(0, FRAME_Y, FRAME_HALF_Z),
+            glm::vec3(frameLengthX, FRAME_THICKNESS, FRAME_THICKNESS),
+            FRAME_COLOR,
+            true
+        );
+
+        // Side along z, at x = -FRAME_HALF_X.
+        draw(
+            shader, cube, 36,
+            glm::vec3(-FRAME_HALF_X, FRAME_Y, 0),
+            glm::vec3(FRAME_THICKNESS, FRAME_THICKNESS, frameLengthZ),
+            FRAME_COLOR,
+            true
+        );
+
+        // Side along z, at x = +FRAME_HALF_X.
+        draw(
+            shader, cube, 36,
+            glm::vec3(FRAME_HALF_X, FRAME_Y, 0),
+            glm::vec3(FRAME_THICKNESS, FRAME_THICKNESS, frameLengthZ),
+            FRAME_COLOR,
+            true
+        );
+
+        // The bright segment running around the rectangle.
+        drawRunner(shader, cube, runnerHead);
+
+        // ----------------------------------------------------
+        // LAMP (3 levels, each part drawn in its parent's space)
+        // ----------------------------------------------------
+
+        // Level 1: cable, hanging from the pivot.
+        drawPart(
+            shader, cube, 36,
+            mountWorld,
+            glm::vec3(0, -LAMP_CABLE_LENGTH / 2.0f, 0),
+            glm::vec3(0.025f, LAMP_CABLE_LENGTH, 0.025f),
             COL_METAL
         );
 
-        draw(
+        // Level 2: shade and body, attached to the end of the cable.
+        drawPart(
             shader, cube, 36,
-            glm::vec3(0, 2.85f, 0),
+            headWorld,
+            glm::vec3(0, -0.05f, 0),
             glm::vec3(0.65f, 0.12f, 0.65f),
             COL_METAL
         );
 
-        draw(
+        drawPart(
             shader, cube, 36,
-            glm::vec3(0, 2.72f, 0),
+            headWorld,
+            glm::vec3(0, -0.18f, 0),
             glm::vec3(0.45f, 0.15f, 0.45f),
             COL_METAL
         );
 
-        draw(
+        // Level 3: cord and bulb.
+        drawPart(
+            shader, cube, 36,
+            bulbWorld,
+            glm::vec3(0, -BULB_CORD_LENGTH / 2.0f, 0),
+            glm::vec3(0.012f, BULB_CORD_LENGTH, 0.012f),
+            COL_METAL
+        );
+
+        glm::vec3 bulbColor = lampOn ? LIGHT_COLOR : glm::vec3(0.25f);
+
+        drawPart(
             shader, sphere, sphereCount,
-            glm::vec3(0, 2.61f, 0),
+            bulbWorld,
+            glm::vec3(0, -BULB_CORD_LENGTH, 0),
             glm::vec3(0.06f),
-            LIGHT_COLOR,
+            bulbColor,
             true
         );
 
@@ -1550,6 +2285,13 @@ int main()
             glm::vec3(BALL_RADIUS),
             COL_BALL
         );
+
+        // ----------------------------------------------------
+        // TRANSPARENT PANELS (always last, sorted far to near)
+        // ----------------------------------------------------
+
+        if (glassOn)
+            drawGlassPanels(shader, cube);
 
         // Finish frame.
         glfwSwapBuffers(window);
