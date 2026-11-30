@@ -41,7 +41,7 @@ add_subdirectory(extern/assimp)
 # ---------------------------------------------------------------
 add_executable(app
     src/main.cpp
-    extern/glad/glad.c "src/TransformNode.h")
+    extern/glad/glad.c "src/TransformNode.h" "src/HelpOverlay.h")
 
 target_include_directories(app PRIVATE
     extern/glad/include

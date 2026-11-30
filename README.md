@@ -33,7 +33,14 @@ le programme depuis le dossier qui contient ces deux dossiers.
 
 ## Commandes
 
-La touche **H** affiche cette liste dans la console.
+Au lancement, la liste des commandes s'affiche dans la console. Le panneau
+« How to play » est caché.
+
+La touche **H** :
+
+- écrit la liste des commandes dans la console, à chaque appui ;
+- affiche le panneau « How to play » dans la fenêtre au premier appui, le masque au
+  deuxième, le réaffiche au troisième, et ainsi de suite.
 
 | Touche | Action |
 |---|---|
@@ -48,11 +55,11 @@ La touche **H** affiche cette liste dans la console.
 | R / T | Moins / plus de brouillard |
 | O | Afficher / cacher les panneaux transparents |
 | V | Carte spéculaire : normale, ignorée, affichée en noir et blanc |
-| H | Afficher la liste des commandes |
+| H | Afficher / cacher l'aide « How to play » dans le jeu, et écrire la liste dans la console |
 | Échap | Quitter |
 
 Les touches sont repérées par leur position sur un clavier QWERTY. Sur un clavier
-AZERTY, W correspond à la touche Z et A à la touche Q.
+AZERTY, W correspond à la touche Z, A à la touche Q et Q à la touche A.
 
 ## Règles du jeu
 
@@ -68,6 +75,8 @@ Chaque renvoi accélère la balle.
 - Textures avec mipmaps, carte diffuse et carte spéculaire sur le sol.
 - Brouillard exponentiel réglable.
 - Trois panneaux transparents, triés par distance.
+- Aide « How to play » dessinée en 2D par-dessus la scène, avec une police en pixels
+  (5 x 7) écrite pour le projet.
 
 ## Organisation du projet
 
@@ -75,6 +84,7 @@ Chaque renvoi accélère la balle.
 |---|---|
 | `src/main.cpp` | Boucle de rendu, scène, jeu, entrées |
 | `src/TransformNode.h` | Noeud du graphe de scène (matrice locale et matrice monde) |
+| `src/HelpOverlay.h` | Panneau d'aide en 2D (police en pixels, petit shader dédié) |
 | `src/AssimpLoader.h` | Import des modèles OBJ avec Assimp |
 | `shaders/base.vert`, `shaders/base.frag` | Shaders : Phong, 3 sources de lumière, textures, brouillard, transparence |
 | `assets/` | Modèles, textures |
@@ -90,4 +100,4 @@ Chaque renvoi accélère la balle.
 | Assimp | Import des modèles | assimp.org | BSD 3 clauses |
 | Modèles de la table et des raquettes | Objets de la scène | TOURARI IDRISSI HASSANI Ayoub |
 | Textures du sol (`floor.png`, `floor_spec.png`) | Sol | MIMOUNI Nabil |
-| Textures des murs (`wall_*.png`) | Murs | À COMPLÉTER | MIMOUNI Nabil |
+| Textures des murs (`wall_*.png`) | Murs | MIMOUNI Nabil |

@@ -20,6 +20,7 @@
 #include "stb_image.h"
 #include "AssimpLoader.h"
 #include "TransformNode.h"
+#include "HelpOverlay.h"
 
 using namespace std;
 
@@ -306,6 +307,9 @@ bool gKeyWasDown = false;
 bool fKeyWasDown = false;
 bool oKeyWasDown = false;
 bool vKeyWasDown = false;
+
+// In-game help panel (key H)
+HelpOverlay helpOverlay;
 
 // Textures
 unsigned int texFloor = 0;
@@ -1471,23 +1475,42 @@ void drawGlassPanels(unsigned int shader, unsigned int cube)
 // INPUT
 // ------------------------------------------------------------
 
+// The list of commands. It is used by the console AND by the in-game panel,
+// so both always show the same keys.
+struct Command
+{
+    const char* keys;
+    const char* action;
+};
+
+const Command COMMANDS[] =
+{
+    { "Espace",           "servir la balle" },
+    { "W / A / S / D",    "deplacer la raquette" },
+    { "Fleches",          "tourner la camera" },
+    { "Souris",           "tourner la camera" },
+    { "Molette ou Q / E", "zoom avant / arriere" },
+    { "L",                "allumer / eteindre la lampe" },
+    { "G",                "arreter / relancer le balancement" },
+    { "F",                "brouillard on / off" },
+    { "R / T",            "moins / plus de brouillard" },
+    { "O",                "afficher / cacher les panneaux" },
+    { "V",                "carte speculaire (3 modes)" },
+    { "H",                "afficher / cacher cette aide" },
+    { "Echap",            "quitter" }
+};
+
+const char* const AZERTY_NOTE = "(AZERTY : W = Z, A = Q, Q = A)";
+
 // Prints the list of commands in the console (key H, also at startup).
 void printCommands()
 {
     cout << "\n=========== COMMANDES ===========" << endl;
-    cout << "Espace          : servir la balle" << endl;
-    cout << "W / A / S / D   : deplacer la raquette du joueur" << endl;
-    cout << "Fleches         : tourner la camera autour de la table" << endl;
-    cout << "Souris          : tourner la camera" << endl;
-    cout << "Molette ou Q/E  : zoom avant / arriere" << endl;
-    cout << "L               : allumer / eteindre la lampe" << endl;
-    cout << "G               : arreter / relancer le balancement de la lampe" << endl;
-    cout << "F               : activer / couper le brouillard" << endl;
-    cout << "R / T           : moins / plus de brouillard" << endl;
-    cout << "O               : afficher / cacher les panneaux transparents" << endl;
-    cout << "V               : carte speculaire (normale / ignoree / affichee)" << endl;
-    cout << "H               : afficher cette liste" << endl;
-    cout << "Echap           : quitter" << endl;
+
+    for (const Command& c : COMMANDS)
+        cout << c.keys << " : " << c.action << endl;
+
+    cout << AZERTY_NOTE << endl;
     cout << "=================================\n" << endl;
 }
 
@@ -1516,9 +1539,13 @@ void processInput(GLFWwindow* window, float dt)
         serveBall();
     }
 
-    // H: list of commands.
+    // H: list of commands in the console (every press) and show / hide
+    // the in-game help panel.
     if (keyJustPressed(window, GLFW_KEY_H, hKeyWasDown))
+    {
+        helpOverlay.toggle();
         printCommands();
+    }
 
     // L: lamp on / off.
     if (keyJustPressed(window, GLFW_KEY_L, lKeyWasDown))
@@ -1730,6 +1757,16 @@ int main()
     );
 
     unsigned int sphere = makeSphere();
+
+    // In-game help ("how to play"), built from the same list as the console.
+    vector<string> helpLines;
+
+    for (const Command& c : COMMANDS)
+        helpLines.push_back(string(c.keys) + " : " + c.action);
+
+    helpLines.push_back(AZERTY_NOTE);
+
+    helpOverlay.init(WIDTH, HEIGHT, "HOW TO PLAY", helpLines);
 
     // Load room textures (searched in several folders).
     cout << "\n========== TEXTURE LOADING ==========" << endl;
@@ -2293,10 +2330,15 @@ int main()
         if (glassOn)
             drawGlassPanels(shader, cube);
 
+        // In-game help panel: always drawn last, on top of everything.
+        helpOverlay.draw();
+
         // Finish frame.
         glfwSwapBuffers(window);
         glfwPollEvents();
     }
+
+    helpOverlay.release();
 
     glfwTerminate();
 
