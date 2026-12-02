@@ -101,3 +101,8 @@ Chaque renvoi accélère la balle.
 | Modèles de la table et des raquettes | Objets de la scène | TOURARI IDRISSI HASSANI Ayoub |
 | Textures du sol (`floor.png`, `floor_spec.png`) | Sol | MIMOUNI Nabil |
 | Textures des murs (`wall_*.png`) | Murs | MIMOUNI Nabil |
+
+### Documents utilisés
+
+- **Cours de la matière** : [Interactive Computer Graphics](https://classroom.google.com/c/ODg3ODk5MTkwNDk3) (Google Classroom, Pr. Youssef Jdidou), support principal pour la conception du projet.
+- **Assistance par intelligence artificielle** : utilisée ponctuellement pour transformer l'architecture/idée en code lisible et pour corriger certaines erreurs, améliorer l'organisation et la lisibilité de la syntaxe.
